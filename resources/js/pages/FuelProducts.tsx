@@ -1381,7 +1381,6 @@ const FuelProducts: React.FC = () => {
                                 { value: '', label: 'All statuses' },
                                 { value: 'pending', label: 'Pending' },
                                 { value: 'approved', label: 'Approved' },
-                                { value: 'rejected', label: 'Rejected' },
                             ]}
                         />
                         <DatePicker

@@ -34,6 +34,7 @@ import {
     CalendarOutlined,
     ToolOutlined,
     CheckCircleOutlined,
+    BulbOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import api from '../services/api';
@@ -90,6 +91,15 @@ interface FuelProfitSummary {
     profit_margin: number;
 }
 
+type InsightType = 'success' | 'warning' | 'danger' | 'info';
+
+interface Insight {
+    type: InsightType;
+    icon: React.ReactNode;
+    title: string;
+    text: string;
+}
+
 // Theme-aware: values come from CSS variables so charts follow light/dark.
 const CHART_COLORS = {
     fuel: 'var(--chart-fuel)',
@@ -101,6 +111,32 @@ const PIE_COLORS = [
     'var(--chart-parking)',
     'var(--chart-danger)',
 ];
+
+const INSIGHT_COLORS: Record<InsightType, string> = {
+    success: 'var(--success)',
+    warning: 'var(--warning)',
+    danger: 'var(--danger)',
+    info: 'var(--info)',
+};
+
+const formatCurrency = (n: number) =>
+    new Intl.NumberFormat('en-PH', {
+        style: 'currency',
+        currency: 'PHP',
+    }).format(n || 0);
+
+const formatNumber = (n: number) => {
+    if (n % 1 === 0) return n.toLocaleString();
+    return n.toLocaleString(undefined, {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+    });
+};
+
+const toNum = (v: any): number => {
+    const n = typeof v === 'number' ? v : parseFloat(v);
+    return isNaN(n) ? 0 : n;
+};
 
 const RevenueTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload?.length) return null;
@@ -150,25 +186,6 @@ const RevenueTooltip = ({ active, payload, label }: any) => {
             </p>
         </div>
     );
-};
-
-const formatCurrency = (n: number) =>
-    new Intl.NumberFormat('en-PH', {
-        style: 'currency',
-        currency: 'PHP',
-    }).format(n || 0);
-
-const formatNumber = (n: number) => {
-    if (n % 1 === 0) return n.toLocaleString();
-    return n.toLocaleString(undefined, {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 2,
-    });
-};
-
-const toNum = (v: any): number => {
-    const n = typeof v === 'number' ? v : parseFloat(v);
-    return isNaN(n) ? 0 : n;
 };
 
 const PieLabel = ({
@@ -340,6 +357,140 @@ const Dashboard: React.FC = () => {
         parking: toNum(d.parking_revenue),
     }));
     const chartData = chartType === 'weekly' ? weeklyData : monthlyData;
+
+    // ---------- Insights (derived from data above; no hooks, no extra API calls) ----------
+    const buildInsights = (): Insight[] => {
+        const out: Insight[] = [];
+        const unit = chartType === 'weekly' ? 'day' : 'month';
+
+        // 1. Revenue trend: latest period vs previous period
+        if (chartData.length >= 2) {
+            const cur = chartData[chartData.length - 1];
+            const prev = chartData[chartData.length - 2];
+            const curTotal = cur.gasoline + cur.parking;
+            const prevTotal = prev.gasoline + prev.parking;
+            if (prevTotal > 0) {
+                const pct = ((curTotal - prevTotal) / prevTotal) * 100;
+                out.push({
+                    type: pct >= 0 ? 'success' : 'danger',
+                    icon: <RiseOutlined />,
+                    title: 'Revenue Trend',
+                    text: `${cur.name} revenue is ${formatCurrency(curTotal)}, ${
+                        pct >= 0 ? 'up' : 'down'
+                    } ${Math.abs(pct).toFixed(1)}% vs the previous ${unit} (${prev.name}).`,
+                });
+            }
+        }
+
+        // 2. Peak period + revenue mix
+        if (chartData.length > 0) {
+            const peak = chartData.reduce((a, b) =>
+                b.gasoline + b.parking > a.gasoline + a.parking ? b : a,
+            );
+            const fuelSum = chartData.reduce((s, d) => s + d.gasoline, 0);
+            const parkSum = chartData.reduce((s, d) => s + d.parking, 0);
+            const total = fuelSum + parkSum;
+            if (total > 0) {
+                out.push({
+                    type: 'info',
+                    icon: <CalendarOutlined />,
+                    title: 'Peak & Revenue Mix',
+                    text: `Best ${unit}: ${peak.name} (${formatCurrency(
+                        peak.gasoline + peak.parking,
+                    )}). Fuel makes up ${((fuelSum / total) * 100).toFixed(
+                        0,
+                    )}% and parking ${((parkSum / total) * 100).toFixed(0)}% of this view.`,
+                });
+            }
+        }
+
+        // 3. Top fuel product by revenue
+        const ranked = products
+            .map((p) => ({ p, rev: getTotalRevenue(p.id) }))
+            .filter((r) => r.rev > 0)
+            .sort((a, b) => b.rev - a.rev);
+        if (ranked.length > 0 && totalFuelRevenue > 0) {
+            const top = ranked[0];
+            out.push({
+                type: 'success',
+                icon: <FireOutlined />,
+                title: 'Top Seller',
+                text: `${top.p.type} leads with ${formatCurrency(top.rev)} (${(
+                    (top.rev / totalFuelRevenue) *
+                    100
+                ).toFixed(0)}% of fuel revenue, ${formatNumber(
+                    getTotalSold(top.p.id),
+                )} L sold).`,
+            });
+        }
+
+        // 4. Parking occupancy
+        if (totalSlots > 0) {
+            let type: InsightType = 'info';
+            let msg = 'Occupancy is healthy.';
+            if (occupancyRate >= 80) {
+                type = 'warning';
+                msg =
+                    'Near capacity, so consider reviewing rates or adding slots.';
+            } else if (occupancyRate < 30) {
+                type = 'warning';
+                msg =
+                    'Low utilization, so consider promotions or rate adjustments.';
+            }
+            const maintPct = (maintenanceSlots / totalSlots) * 100;
+            out.push({
+                type,
+                icon: <CarOutlined />,
+                title: 'Parking Occupancy',
+                text: `${Math.round(occupancyRate)}% occupied (${occupiedSlots}/${totalSlots}). ${msg}${
+                    maintPct >= 10
+                        ? ` ${maintenanceSlots} slots (${maintPct.toFixed(0)}%) are under maintenance.`
+                        : ''
+                }`,
+            });
+        }
+
+        // 5. Fuel profit margin
+        if (fuelProfit) {
+            const m = fuelProfit.profit_margin || 0;
+            out.push({
+                type: m >= 20 ? 'success' : m >= 0 ? 'warning' : 'danger',
+                icon: <DollarOutlined />,
+                title: 'Fuel Margin',
+                text:
+                    m >= 20
+                        ? `Healthy ${m.toFixed(1)}% margin on ${formatCurrency(fuelProfit.total_profit)} profit.`
+                        : m >= 0
+                          ? `Thin ${m.toFixed(1)}% margin. Review selling prices against delivery cost.`
+                          : `Selling at a loss (${m.toFixed(1)}%). Selling prices are below cost.`,
+            });
+        }
+
+        // 6. Stock health
+        if (outOfStockProducts.length > 0 || lowStockProducts.length > 0) {
+            const names = [...outOfStockProducts, ...lowStockProducts]
+                .map((p) => p.type)
+                .join(', ');
+            out.push({
+                type: outOfStockProducts.length > 0 ? 'danger' : 'warning',
+                icon: <WarningOutlined />,
+                title: 'Stock Attention',
+                text: `${outOfStockProducts.length} out of stock, ${lowStockProducts.length} low: ${names}.`,
+            });
+        } else if (products.length > 0) {
+            out.push({
+                type: 'success',
+                icon: <CheckCircleOutlined />,
+                title: 'Stock Health',
+                text: `All ${products.length} fuel products are sufficiently stocked.`,
+            });
+        }
+
+        return out;
+    };
+
+    const insights = buildInsights();
+    // ---------- End insights ----------
 
     const occupancyData = [
         { name: 'Available', value: availableSlots },
@@ -874,6 +1025,63 @@ const Dashboard: React.FC = () => {
                     </Card>
                 </Col>
             </Row>
+
+            {insights.length > 0 && (
+                <Card
+                    title={
+                        <Space>
+                            <BulbOutlined style={{ color: 'var(--accent)' }} />
+                            <span>Insights</span>
+                        </Space>
+                    }
+                    style={{ ...cardStyle, marginBottom: 24 }}
+                >
+                    <Row gutter={[16, 16]}>
+                        {insights.map((i) => (
+                            <Col xs={24} md={12} xl={8} key={i.title}>
+                                <div
+                                    style={{
+                                        display: 'flex',
+                                        gap: 12,
+                                        padding: 14,
+                                        borderRadius: 16,
+                                        height: '100%',
+                                        background: 'var(--bg-secondary)',
+                                        borderLeft: `4px solid ${INSIGHT_COLORS[i.type]}`,
+                                    }}
+                                >
+                                    <span
+                                        style={{
+                                            color: INSIGHT_COLORS[i.type],
+                                            fontSize: 20,
+                                        }}
+                                    >
+                                        {i.icon}
+                                    </span>
+                                    <div>
+                                        <div
+                                            style={{
+                                                fontWeight: 700,
+                                                color: 'var(--text-primary)',
+                                            }}
+                                        >
+                                            {i.title}
+                                        </div>
+                                        <div
+                                            style={{
+                                                fontSize: 13,
+                                                color: 'var(--text-secondary)',
+                                            }}
+                                        >
+                                            {i.text}
+                                        </div>
+                                    </div>
+                                </div>
+                            </Col>
+                        ))}
+                    </Row>
+                </Card>
+            )}
 
             <Row gutter={[20, 20]} style={{ marginBottom: 24 }}>
                 <Col xs={24} lg={16}>

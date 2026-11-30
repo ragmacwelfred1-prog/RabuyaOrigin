@@ -17,7 +17,7 @@ trait ManagesRemittances
     abstract protected function staffRoute(): string;        // mobile route
     abstract protected function adminRoute(): string;        // web route
 
-    /** Sum of APPROVED remittances only — pending/rejected never reduce the balance. */
+    /** Sum of APPROVED remittances only — pending never reduce the balance. */
     private function approvedTotal(int $staffId, string $date): float
     {
         $m = $this->remittanceModel();
@@ -50,7 +50,6 @@ trait ManagesRemittances
             'exists'          => $rows->isNotEmpty(),
             'remittance'      => $latest,
             'pending'         => $pending,
-            'rejected'        => ($latest && $latest->status === 'rejected') ? $latest : null,
             'has_pending'     => (bool) $pending,
             'approved_amount' => $approved,
             'outstanding'     => $outstanding,
@@ -92,7 +91,7 @@ trait ManagesRemittances
 
             if ($hasPending) {
                 return response()->json([
-                    'message' => 'You still have a remittance waiting for admin review. Please wait for the decision first.',
+                    'message' => 'You still have a remittance waiting for admin approval. Please wait for it first.',
                 ], 422);
             }
 
@@ -147,7 +146,7 @@ trait ManagesRemittances
         return response()->json($m::with(['staff', 'reviewer'])->findOrFail($id));
     }
 
-    // ─── Admin: approve / reject ──────────────────────────────────────────
+    // ─── Admin: approve only (no reject anymore) ──────────────────────────
     public function update(Request $request, $id)
     {
         $user = $request->user();
@@ -156,9 +155,9 @@ trait ManagesRemittances
             return response()->json(['message' => 'Only an administrator can review remittances.'], 403);
         }
 
+        // Only "approved" is allowed. Rejecting no longer exists.
         $request->validate([
-            'status'        => 'required|in:approved,rejected',
-            'reject_reason' => 'required_if:status,rejected|nullable|string|max:500',
+            'status' => 'nullable|in:approved',
         ]);
 
         $m          = $this->remittanceModel();
@@ -169,16 +168,16 @@ trait ManagesRemittances
         }
 
         $remittance->update([
-            'status'        => $request->status,
+            'status'        => 'approved',
             'reviewed_by'   => $user->id,
             'reviewed_at'   => now(),
-            'reject_reason' => $request->status === 'rejected' ? trim((string) $request->reject_reason) : null,
+            'reject_reason' => null,
         ]);
 
-        $this->notifyStaff($remittance, $request->status);
+        $this->notifyStaff($remittance);
 
         return response()->json([
-            'message'    => "Remittance {$request->status}.",
+            'message'    => 'Remittance approved.',
             'remittance' => $remittance->fresh(['staff', 'reviewer']),
         ]);
     }
@@ -212,13 +211,21 @@ trait ManagesRemittances
         }
     }
 
-    private function notifyStaff($r, string $status): void
+    private function notifyStaff($r): void
     {
         $label    = $this->remittanceLabel();
         $remitted = (float) $r->remitted_amount;
         $expected = (float) $r->actual_sales_amount;
         $diff     = round($remitted - $expected, 2);
         $date     = Carbon::parse($r->remittance_date)->format('M d, Y');
+
+        // Balance still left for the staff to remit after this approval
+        $dateStr   = Carbon::parse($r->remittance_date)->toDateString();
+        $stillLeft = round(max(
+            0,
+            $this->computeTodayCollection((int) $r->staff_id)
+                - $this->approvedTotal((int) $r->staff_id, $dateStr)
+        ), 2);
 
         if (abs($diff) < 0.01) {
             $variance = 'exact';
@@ -231,20 +238,20 @@ trait ManagesRemittances
             $varText  = 'KULANG ng ₱' . number_format(abs($diff), 2);
         }
 
-        if ($status === 'rejected') {
-            $title = "❌ {$label} Remittance Rejected";
-            $type  = 'error';
-            $msg   = "Your {$label} remittance for {$date} (₱" . number_format($remitted, 2) . ") was rejected. "
-                   . "Reason: {$r->reject_reason}. Please submit the correct amount again.";
-        } elseif ($variance === 'exact') {
+        if ($variance === 'exact') {
             $title = "✅ {$label} Remittance Approved";
             $type  = 'success';
-            $msg   = "Your {$label} remittance for {$date} was approved. {$varText}.";
+            $msg   = "Your {$label} remittance for {$date} (₱" . number_format($remitted, 2) . ") was approved. {$varText}.";
         } else {
             $title = "⚠️ {$label} Remittance Approved — {$varText}";
             $type  = 'warning';
-            $msg   = "Approved, but {$varText}. Remitted: ₱" . number_format($remitted, 2)
-                   . " | Expected: ₱" . number_format($expected, 2) . ".";
+            $msg   = "Approved ₱" . number_format($remitted, 2) . " (expected ₱" . number_format($expected, 2) . ", {$varText}).";
+        }
+
+        if ($stillLeft > 0.01) {
+            $msg .= " Remaining balance to remit: ₱" . number_format($stillLeft, 2) . ".";
+        } else {
+            $msg .= " Nothing left to remit for today.";
         }
 
         NotificationController::createNotification(
@@ -255,12 +262,12 @@ trait ManagesRemittances
             [
                 'remittance_id' => $r->id,
                 'category'      => 'remittance',
-                'priority'      => $status === 'rejected' || $variance !== 'exact' ? 'high' : 'medium',
+                'priority'      => $variance !== 'exact' ? 'high' : 'medium',
                 'variance'      => $variance,
                 'difference'    => $diff,
                 'remitted'      => $remitted,
                 'actual'        => $expected,
-                'reject_reason' => $r->reject_reason,
+                'outstanding'   => $stillLeft,
                 'action'        => ['label' => 'View', 'route' => $this->staffRoute()],
             ]
         );

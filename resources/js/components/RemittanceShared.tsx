@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, Button, Tag, Space, Input, Popconfirm, Alert, message } from 'antd';
+import React from 'react';
+import { Modal, Button, Tag, Popconfirm, Alert, message } from 'antd';
 import {
     CheckCircleOutlined,
     CloseCircleOutlined,
@@ -22,6 +22,7 @@ export interface RemittanceRecord {
     remitted_amount: number | string;
     actual_sales_amount: number | string; // expected amount at submission
     difference: number | string;          // remitted - expected
+    // 'rejected' is kept only so old records in the DB still display correctly
     status: 'pending' | 'approved' | 'rejected';
     reject_reason?: string | null;
     reviewed_at: string | null;
@@ -42,10 +43,11 @@ export const RemittanceStatusTag: React.FC<{ status: RemittanceRecord['status'] 
                 APPROVED
             </Tag>
         );
+    // Legacy rows only: rejecting no longer exists
     if (status === 'rejected')
         return (
-            <Tag icon={<CloseCircleOutlined />} color="error" style={{ margin: 0 }}>
-                REJECTED
+            <Tag icon={<CloseCircleOutlined />} color="default" style={{ margin: 0 }}>
+                REJECTED (old)
             </Tag>
         );
     return (
@@ -94,45 +96,38 @@ export const RemittanceDetailModal: React.FC<Props> = ({
     onReviewed,
 }) => {
     const isAdmin = localStorage.getItem('user_type') === 'admin';
-    const [rejecting, setRejecting] = useState(false);
-    const [reason, setReason] = useState('');
-    const [busy, setBusy] = useState(false);
-
-    useEffect(() => {
-        setRejecting(false);
-        setReason('');
-    }, [record?.id]);
+    const [busy, setBusy] = React.useState(false);
 
     if (!record) return null;
 
     const canReview = isAdmin && record.status === 'pending';
+    const diff = Number(record.difference ?? 0);
+    const isShort = diff < -0.01;
+    const isOver = diff > 0.01;
 
-    const submit = async (status: 'approved' | 'rejected') => {
-        if (status === 'rejected' && !reason.trim()) {
-            message.warning('Please enter the reason for rejection.');
-            return;
-        }
+    const approve = async () => {
         setBusy(true);
         try {
-            await api.patch(`${baseUrl}/${record.id}`, {
-                status,
-                reject_reason: status === 'rejected' ? reason.trim() : undefined,
-            });
-            message.success(
-                status === 'approved' ? 'Remittance approved.' : 'Remittance rejected.',
-            );
+            await api.patch(`${baseUrl}/${record.id}`, { status: 'approved' });
+            message.success('Remittance approved.');
             onReviewed();
             onClose();
         } catch (e: any) {
             message.error(
                 e.response?.data?.message ||
                     Object.values(e.response?.data?.errors ?? {}).flat().join(' ') ||
-                    'Failed to update remittance.',
+                    'Failed to approve remittance.',
             );
         } finally {
             setBusy(false);
         }
     };
+
+    const approveTitle = isShort
+        ? `Approve even though it is SHORT by ${fmtPHP(Math.abs(diff))}? Staff still needs to remit the remaining balance.`
+        : isOver
+          ? `Approve even though it is OVER by ${fmtPHP(diff)}?`
+          : 'Approve this remittance?';
 
     const footer = !canReview
         ? [
@@ -140,45 +135,22 @@ export const RemittanceDetailModal: React.FC<Props> = ({
                   Close
               </Button>,
           ]
-        : rejecting
-          ? [
-                <Button key="back" onClick={() => setRejecting(false)} disabled={busy}>
-                    Back
-                </Button>,
-                <Button
-                    key="confirm"
-                    danger
-                    type="primary"
-                    loading={busy}
-                    onClick={() => submit('rejected')}
-                >
-                    Confirm Reject
-                </Button>,
-            ]
-          : [
-                <Button key="close" onClick={onClose} disabled={busy}>
-                    Close
-                </Button>,
-                <Button
-                    key="reject"
-                    danger
-                    icon={<CloseCircleOutlined />}
-                    onClick={() => setRejecting(true)}
-                    disabled={busy}
-                >
-                    Reject
-                </Button>,
-                <Popconfirm
-                    key="approve"
-                    title="Approve this remittance?"
-                    okText="Yes, approve"
-                    onConfirm={() => submit('approved')}
-                >
-                    <Button type="primary" icon={<CheckCircleOutlined />} loading={busy}>
-                        Approve
-                    </Button>
-                </Popconfirm>,
-            ];
+        : [
+              <Button key="close" onClick={onClose} disabled={busy}>
+                  Close
+              </Button>,
+              <Popconfirm
+                  key="approve"
+                  title={approveTitle}
+                  okText="Yes, approve"
+                  cancelText="Cancel"
+                  onConfirm={approve}
+              >
+                  <Button type="primary" icon={<CheckCircleOutlined />} loading={busy}>
+                      Approve
+                  </Button>
+              </Popconfirm>,
+          ];
 
     return (
         <Modal
@@ -217,36 +189,31 @@ export const RemittanceDetailModal: React.FC<Props> = ({
             {record.status === 'rejected' && record.reject_reason && (
                 <Alert
                     style={{ marginTop: 14 }}
-                    type="error"
+                    type="info"
                     showIcon
-                    message="Reason for rejection"
+                    message="Old rejection (no longer used)"
                     description={record.reject_reason}
                 />
             )}
 
-            {canReview && !rejecting && Math.abs(Number(record.difference)) >= 0.01 && (
+            {canReview && isShort && (
                 <Alert
                     style={{ marginTop: 14 }}
                     type="warning"
                     showIcon
-                    message="The remitted amount does not match the expected amount. Review before approving."
+                    message={`Short by ${fmtPHP(Math.abs(diff))}`}
+                    description="You can still approve this. Only the remitted amount will be deducted, and staff will need to remit the remaining balance."
                 />
             )}
 
-            {canReview && rejecting && (
-                <div style={{ marginTop: 14 }}>
-                    <div style={{ fontSize: 12, marginBottom: 6, color: 'var(--text-secondary)' }}>
-                        Reason for rejection <span style={{ color: 'var(--danger)' }}>*</span>
-                    </div>
-                    <Input.TextArea
-                        rows={3}
-                        maxLength={500}
-                        showCount
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        placeholder="e.g. Amount is short by ₱200. Please recount and remit the correct amount."
-                    />
-                </div>
+            {canReview && isOver && (
+                <Alert
+                    style={{ marginTop: 14 }}
+                    type="warning"
+                    showIcon
+                    message={`Over by ${fmtPHP(diff)}`}
+                    description="The remitted amount is higher than the expected amount."
+                />
             )}
         </Modal>
     );
