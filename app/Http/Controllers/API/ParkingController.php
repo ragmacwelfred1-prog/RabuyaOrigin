@@ -96,6 +96,7 @@ class ParkingController extends Controller
             'downpayment_paid'       => $downpaymentPaid,
             'checked_in_by'          => $checkedInBy,
             'checked_out_by'         => $checkedOutBy,
+            'checkin_notes'          => $t->checkin_notes,
             'customer'               => $customer ? [
                 'id'            => $customer->id,
                 'first_name'    => $customer->first_name,
@@ -277,6 +278,7 @@ class ParkingController extends Controller
                 'expected_checkout_time'  => 'required',
                 'expected_nights'         => 'required|integer|min:1',
                 'expected_amount'         => 'required|numeric',
+                'checkin_notes'           => 'nullable|string|max:1000',
             ]);
 
             if ($validator->fails()) {
@@ -339,6 +341,7 @@ class ParkingController extends Controller
                 'booking_id'     => $booking->id,
                 'check_out_date' => null,
                 'checked_in_by'  => $user->id,
+                'checkin_notes'  => filled($request->checkin_notes) ? trim($request->checkin_notes) : null,
             ]);
 
             $slot->update(['status' => 'occupied']);
@@ -393,7 +396,10 @@ class ParkingController extends Controller
                 return response()->json(['message' => 'Unauthorized'], 403);
             }
 
-            $request->validate(['booking_id' => 'required|exists:bookings,id']);
+            $request->validate([
+                'booking_id'    => 'required|exists:bookings,id',
+                'checkin_notes' => 'nullable|string|max:1000',
+            ]);
 
             DB::beginTransaction();
 
@@ -433,6 +439,7 @@ class ParkingController extends Controller
                 'booking_id'     => $booking->id,
                 'check_out_date' => null,
                 'checked_in_by'  => $user->id,
+                'checkin_notes'  => filled($request->checkin_notes) ? trim($request->checkin_notes) : null,
             ]);
 
             DB::commit();
@@ -457,6 +464,8 @@ class ParkingController extends Controller
                     ] : null,
                 ],
             ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json(['success' => false, 'errors' => $e->errors()], 422);
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Check-in existing error: ' . $e->getMessage());

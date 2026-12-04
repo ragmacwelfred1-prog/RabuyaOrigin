@@ -10,6 +10,8 @@ import {
     Spin,
     Space,
     Radio,
+    Button,
+    Tooltip as AntTooltip,
 } from 'antd';
 import {
     LineChart,
@@ -35,6 +37,9 @@ import {
     ToolOutlined,
     CheckCircleOutlined,
     BulbOutlined,
+    InfoCircleOutlined,
+    EyeOutlined,
+    EyeInvisibleOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import api from '../services/api';
@@ -98,6 +103,8 @@ interface Insight {
     icon: React.ReactNode;
     title: string;
     text: string;
+    // Plain-language explanation of the percentages / terms used in `text`
+    explain: string;
 }
 
 // Theme-aware: values come from CSS variables so charts follow light/dark.
@@ -137,6 +144,34 @@ const toNum = (v: any): number => {
     const n = typeof v === 'number' ? v : parseFloat(v);
     return isNaN(n) ? 0 : n;
 };
+
+// Small "ⓘ" icon that shows an explanation on hover/tap.
+const Hint: React.FC<{ text: React.ReactNode }> = ({ text }) => (
+    <AntTooltip title={text} placement="top">
+        <InfoCircleOutlined
+            style={{
+                marginLeft: 6,
+                fontSize: 12,
+                color: 'var(--text-tertiary)',
+                cursor: 'help',
+            }}
+        />
+    </AntTooltip>
+);
+
+// Small grey helper line shown under a number or chart.
+const Caption: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <div
+        style={{
+            fontSize: 11,
+            lineHeight: 1.4,
+            color: 'var(--text-tertiary)',
+            marginTop: 4,
+        }}
+    >
+        {children}
+    </div>
+);
 
 const RevenueTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload?.length) return null;
@@ -218,6 +253,26 @@ const Dashboard: React.FC = () => {
     const [chartType, setChartType] = React.useState<'weekly' | 'monthly'>(
         'weekly',
     );
+
+    // Show/hide the Insights section. The choice is remembered in the browser.
+    const [showInsights, setShowInsights] = React.useState<boolean>(() => {
+        try {
+            return localStorage.getItem('dashboard-show-insights') !== 'false';
+        } catch {
+            return true;
+        }
+    });
+    const toggleInsights = () => {
+        setShowInsights((prev) => {
+            const next = !prev;
+            try {
+                localStorage.setItem('dashboard-show-insights', String(next));
+            } catch {
+                // ignore storage errors (private mode, etc.)
+            }
+            return next;
+        });
+    };
 
     const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
         queryKey: ['dashboard-stats'],
@@ -378,6 +433,7 @@ const Dashboard: React.FC = () => {
                     text: `${cur.name} revenue is ${formatCurrency(curTotal)}, ${
                         pct >= 0 ? 'up' : 'down'
                     } ${Math.abs(pct).toFixed(1)}% vs the previous ${unit} (${prev.name}).`,
+                    explain: `The % is the change from the previous ${unit} to the latest ${unit}: (latest − previous) ÷ previous × 100. Up means you earned more than before; down means you earned less. Revenue here is fuel + parking combined.`,
                 });
             }
         }
@@ -400,6 +456,9 @@ const Dashboard: React.FC = () => {
                     )}). Fuel makes up ${((fuelSum / total) * 100).toFixed(
                         0,
                     )}% and parking ${((parkSum / total) * 100).toFixed(0)}% of this view.`,
+                    explain: `The two % show where your income comes from in the chart you are viewing (${
+                        chartType === 'weekly' ? 'weekly' : 'monthly'
+                    }): fuel ÷ total and parking ÷ total. Together they add up to 100%. "Best ${unit}" is the ${unit} with the highest combined revenue.`,
                 });
             }
         }
@@ -421,6 +480,8 @@ const Dashboard: React.FC = () => {
                 ).toFixed(0)}% of fuel revenue, ${formatNumber(
                     getTotalSold(top.p.id),
                 )} L sold).`,
+                explain:
+                    'The % is this product\u2019s share of all fuel sales: product revenue ÷ total fuel revenue × 100 (all time). The higher it is, the more your fuel income depends on this one product.',
             });
         }
 
@@ -447,6 +508,8 @@ const Dashboard: React.FC = () => {
                         ? ` ${maintenanceSlots} slots (${maintPct.toFixed(0)}%) are under maintenance.`
                         : ''
                 }`,
+                explain:
+                    'Occupancy % = occupied slots ÷ total slots × 100. Below 30% means many empty slots (low use); 80% and above means nearly full. Maintenance % = slots under maintenance ÷ total slots; it is shown only when 10% or more of your slots are unavailable.',
             });
         }
 
@@ -463,6 +526,8 @@ const Dashboard: React.FC = () => {
                         : m >= 0
                           ? `Thin ${m.toFixed(1)}% margin. Review selling prices against delivery cost.`
                           : `Selling at a loss (${m.toFixed(1)}%). Selling prices are below cost.`,
+                explain:
+                    'Profit margin % = profit ÷ revenue × 100 (all time). Example: cost ₱75, sell ₱80 → profit ₱5 → ₱5 ÷ ₱80 = 6.25%. So out of every ₱100 you sell, about ₱6.25 is profit. 20% and above is healthy, 0–20% is thin, and below 0% means a loss.',
             });
         }
 
@@ -476,6 +541,7 @@ const Dashboard: React.FC = () => {
                 icon: <WarningOutlined />,
                 title: 'Stock Attention',
                 text: `${outOfStockProducts.length} out of stock, ${lowStockProducts.length} low: ${names}.`,
+                explain: `"Low" means a product has less than ${lowStockThreshold} L left. "Out of stock" means 0 L left. Restock these soon so you do not lose sales.`,
             });
         } else if (products.length > 0) {
             out.push({
@@ -483,6 +549,7 @@ const Dashboard: React.FC = () => {
                 icon: <CheckCircleOutlined />,
                 title: 'Stock Health',
                 text: `All ${products.length} fuel products are sufficiently stocked.`,
+                explain: `Every product has at least ${lowStockThreshold} L in stock, which is the low-stock warning level.`,
             });
         }
 
@@ -548,7 +615,14 @@ const Dashboard: React.FC = () => {
             ),
         },
         {
-            title: 'Stock (L)',
+            title: (
+                <span>
+                    Stock (L)
+                    <Hint
+                        text={`Liters currently in inventory. Below ${lowStockThreshold} L is marked Low Stock.`}
+                    />
+                </span>
+            ),
             key: 'stock',
             align: 'right' as const,
             render: (_: any, r: FuelProduct) => {
@@ -572,7 +646,12 @@ const Dashboard: React.FC = () => {
             },
         },
         {
-            title: 'Stock Value',
+            title: (
+                <span>
+                    Stock Value
+                    <Hint text="Stock (L) × Price per liter. This is how much your remaining fuel is worth if sold at the current price." />
+                </span>
+            ),
             key: 'sv',
             align: 'right' as const,
             render: (_: any, r: FuelProduct) => (
@@ -594,7 +673,12 @@ const Dashboard: React.FC = () => {
             ),
         },
         {
-            title: 'Revenue',
+            title: (
+                <span>
+                    Revenue
+                    <Hint text="Total money received from sales of this product (all time). This is not profit, because it does not subtract the cost." />
+                </span>
+            ),
             key: 'rev',
             align: 'right' as const,
             render: (_: any, r: FuelProduct) => (
@@ -638,6 +722,14 @@ const Dashboard: React.FC = () => {
         justifyContent: 'center',
         padding: '20px 24px',
     };
+
+    const profitMargin = fuelProfit?.profit_margin || 0;
+    const marginLabel =
+        profitMargin >= 20
+            ? 'Healthy'
+            : profitMargin >= 0
+              ? 'Thin'
+              : 'Loss';
 
     return (
         <div>
@@ -687,6 +779,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     Total Revenue
+                                    <Hint text="All the money received from fuel sales (selling price × liters sold)." />
                                 </div>
                                 <div
                                     style={{
@@ -701,6 +794,7 @@ const Dashboard: React.FC = () => {
                                         fuelProfit.total_revenue || 0,
                                     )}
                                 </div>
+                                <Caption>Money earned from sales</Caption>
                             </div>
                         </Col>
                         <Col xs={24} sm={8}>
@@ -715,6 +809,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     Total Cost
+                                    <Hint text="What you paid to buy the fuel that was sold (delivery cost per liter × liters sold)." />
                                 </div>
                                 <div
                                     style={{
@@ -727,6 +822,7 @@ const Dashboard: React.FC = () => {
                                 >
                                     {formatCurrency(fuelProfit.total_cost || 0)}
                                 </div>
+                                <Caption>Money spent to buy the fuel</Caption>
                             </div>
                         </Col>
                         <Col xs={24} sm={8}>
@@ -741,6 +837,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     Total Profit
+                                    <Hint text="Total Revenue − Total Cost. This is what you actually earned from fuel." />
                                 </div>
                                 <div>
                                     <span
@@ -760,27 +857,53 @@ const Dashboard: React.FC = () => {
                                             fuelProfit.total_profit || 0,
                                         )}
                                     </span>
-                                    <Tag
-                                        color={
-                                            (fuelProfit.profit_margin || 0) >=
-                                            20
-                                                ? 'green'
-                                                : (fuelProfit.profit_margin ||
-                                                        0) >= 0
-                                                  ? 'orange'
-                                                  : 'red'
-                                        }
-                                        style={{ marginLeft: 10, fontSize: 12 }}
+                                    <AntTooltip
+                                        title={`Profit margin = Profit ÷ Revenue × 100. Out of every ₱100 you sell, about ₱${profitMargin.toFixed(
+                                            2,
+                                        )} is profit. 20%+ Healthy, 0–20% Thin, below 0% Loss.`}
                                     >
-                                        {(
-                                            fuelProfit.profit_margin || 0
-                                        ).toFixed(1)}
-                                        % margin
-                                    </Tag>
+                                        <Tag
+                                            color={
+                                                profitMargin >= 20
+                                                    ? 'green'
+                                                    : profitMargin >= 0
+                                                      ? 'orange'
+                                                      : 'red'
+                                            }
+                                            style={{
+                                                marginLeft: 10,
+                                                fontSize: 12,
+                                                cursor: 'help',
+                                            }}
+                                        >
+                                            {profitMargin.toFixed(1)}% margin
+                                        </Tag>
+                                    </AntTooltip>
                                 </div>
+                                <Caption>
+                                    Margin: {marginLabel} · about ₱
+                                    {profitMargin.toFixed(2)} profit per ₱100
+                                    sold
+                                </Caption>
                             </div>
                         </Col>
                     </Row>
+                    <div
+                        style={{
+                            marginTop: 16,
+                            padding: '10px 14px',
+                            borderRadius: 12,
+                            background: 'var(--bg-secondary)',
+                            fontSize: 12,
+                            color: 'var(--text-secondary)',
+                            lineHeight: 1.5,
+                        }}
+                    >
+                        <InfoCircleOutlined style={{ marginRight: 6 }} />
+                        <strong>How to read this:</strong> Profit = Revenue −
+                        Cost. Margin % = Profit ÷ Revenue × 100. Example: cost
+                        ₱75, sell ₱80 → profit ₱5 → margin 6.25%.
+                    </div>
                 </Card>
             )}
 
@@ -836,6 +959,9 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     {Math.round(occupancyRate)}% occupied
+                                    <Hint
+                                        text={`Occupancy = occupied slots ÷ total slots × 100 (${occupiedSlots} of ${totalSlots} slots are in use).`}
+                                    />
                                 </div>
                             </div>
                             <div className="stat-card-icon">
@@ -895,6 +1021,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     This month
+                                    <Hint text="Total parking income collected during the current month." />
                                 </div>
                             </div>
                             <div className="stat-card-icon">
@@ -954,6 +1081,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     {formatNumber(totalLitersSold)} L sold
+                                    <Hint text="Total liters sold across all fuel products (all time)." />
                                 </div>
                             </div>
                             <div className="stat-card-icon">
@@ -1016,6 +1144,7 @@ const Dashboard: React.FC = () => {
                                     }}
                                 >
                                     All time
+                                    <Hint text="Total money from fuel sales since the start. This is revenue, not profit (cost is not subtracted)." />
                                 </div>
                             </div>
                             <div className="stat-card-icon">
@@ -1034,7 +1163,39 @@ const Dashboard: React.FC = () => {
                             <span>Insights</span>
                         </Space>
                     }
+                    extra={
+                        <Space size={12}>
+                            {showInsights && (
+                                <span
+                                    style={{
+                                        fontSize: 12,
+                                        color: 'var(--text-tertiary)',
+                                    }}
+                                >
+                                    Each card explains what its % means
+                                </span>
+                            )}
+                            <Button
+                                size="small"
+                                icon={
+                                    showInsights ? (
+                                        <EyeInvisibleOutlined />
+                                    ) : (
+                                        <EyeOutlined />
+                                    )
+                                }
+                                onClick={toggleInsights}
+                            >
+                                {showInsights ? 'Hide' : 'Show'}
+                            </Button>
+                        </Space>
+                    }
                     style={{ ...cardStyle, marginBottom: 24 }}
+                    styles={
+                        showInsights
+                            ? undefined
+                            : { body: { display: 'none', padding: 0 } }
+                    }
                 >
                     <Row gutter={[16, 16]}>
                         {insights.map((i) => (
@@ -1075,6 +1236,22 @@ const Dashboard: React.FC = () => {
                                         >
                                             {i.text}
                                         </div>
+                                        <div
+                                            style={{
+                                                marginTop: 8,
+                                                paddingTop: 8,
+                                                borderTop:
+                                                    '1px dashed var(--border-color)',
+                                                fontSize: 11.5,
+                                                lineHeight: 1.45,
+                                                color: 'var(--text-tertiary)',
+                                            }}
+                                        >
+                                            <InfoCircleOutlined
+                                                style={{ marginRight: 5 }}
+                                            />
+                                            {i.explain}
+                                        </div>
                                     </div>
                                 </div>
                             </Col>
@@ -1092,6 +1269,11 @@ const Dashboard: React.FC = () => {
                                     style={{ color: 'var(--primary)' }}
                                 />
                                 <span>Revenue Trend</span>
+                                <Hint
+                                    text={`Shows fuel and parking income per ${
+                                        chartType === 'weekly' ? 'day' : 'month'
+                                    }. Hover over a point to see the exact amount.`}
+                                />
                             </Space>
                         }
                         extra={
@@ -1182,6 +1364,11 @@ const Dashboard: React.FC = () => {
                                 />
                             </LineChart>
                         </ResponsiveContainer>
+                        <Caption>
+                            The Y-axis is in thousands of pesos (₱5k = ₱5,000).
+                            The "% up / down" in Insights compares the last
+                            point with the one before it.
+                        </Caption>
                     </Card>
                 </Col>
                 <Col xs={24} lg={8}>
@@ -1192,6 +1379,7 @@ const Dashboard: React.FC = () => {
                                     style={{ color: 'var(--primary)' }}
                                 />
                                 <span>Parking Status</span>
+                                <Hint text="The % inside the donut is each status' share of all parking slots (slots of that status ÷ total slots × 100). Shares under 5% are hidden." />
                             </Space>
                         }
                         style={cardStyle}
@@ -1227,6 +1415,10 @@ const Dashboard: React.FC = () => {
                                 />
                             </PieChart>
                         </ResponsiveContainer>
+                        <Caption>
+                            Each % = share of all {totalSlots} slots. The three
+                            shares add up to 100%.
+                        </Caption>
                         <div
                             style={{
                                 display: 'flex',
@@ -1241,20 +1433,23 @@ const Dashboard: React.FC = () => {
                                     val: availableSlots,
                                     color: 'var(--success)',
                                     icon: <CheckCircleOutlined />,
+                                    desc: 'Free, can be rented',
                                 },
                                 {
                                     label: 'Occupied',
                                     val: occupiedSlots,
                                     color: 'var(--accent)',
                                     icon: <CarOutlined />,
+                                    desc: 'Currently in use',
                                 },
                                 {
                                     label: 'Maintenance',
                                     val: maintenanceSlots,
                                     color: 'var(--danger)',
                                     icon: <ToolOutlined />,
+                                    desc: 'Not usable for now',
                                 },
-                            ].map(({ label, val, color, icon }) => (
+                            ].map(({ label, val, color, icon, desc }) => (
                                 <div
                                     key={label}
                                     style={{
@@ -1277,6 +1472,15 @@ const Dashboard: React.FC = () => {
                                             }}
                                         >
                                             {label}
+                                            <span
+                                                style={{
+                                                    fontSize: 11,
+                                                    marginLeft: 6,
+                                                    color: 'var(--text-tertiary)',
+                                                }}
+                                            >
+                                                {desc}
+                                            </span>
                                         </span>
                                     </Space>
                                     <Tag
@@ -1383,6 +1587,11 @@ const Dashboard: React.FC = () => {
                         </Table.Summary>
                     )}
                 />
+                <Caption>
+                    Stock Value = Stock (L) × Price/L. Revenue = total sales
+                    amount (before subtracting cost). The Price/L total adds up
+                    each product's price, so it is only a sum, not an average.
+                </Caption>
             </Card>
 
             {lowStockProducts.length > 0 && (

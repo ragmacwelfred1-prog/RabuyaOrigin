@@ -123,6 +123,7 @@ interface ParkingTransaction {
     promos?: any[];
     booking_type?: 'online' | 'walk_in';
     downpayment_paid?: number;
+    checkin_notes?: string | null;
     checked_in_by?: { first_name: string; last_name: string } | null;
     checked_out_by?: { first_name: string; last_name: string } | null;
 }
@@ -152,6 +153,7 @@ interface ReceiptData {
     payment_method: string;
     processed_by: string;
     processed_at: string;
+    checkin_notes?: string;
 }
 
 interface NotificationItem {
@@ -783,6 +785,7 @@ const Customers: React.FC = () => {
             if (prefillBooking) {
                 const r = await api.post('/staff/parking/checkin-existing', {
                     booking_id: prefillBooking.id,
+                    checkin_notes: values.checkin_notes?.trim() || null,
                 });
                 if (r.data.success) {
                     message.success('Check-in successful!');
@@ -806,6 +809,7 @@ const Customers: React.FC = () => {
                 expected_checkout_date: values.expected_checkout_date.format('YYYY-MM-DD'),
                 expected_checkout_time: values.expected_checkout_time.format('HH:mm:ss'),
                 expected_nights: n, expected_amount: calcTotal(n, rate),
+                checkin_notes: values.checkin_notes?.trim() || null,
             });
             if (r.data.success) {
                 message.success(`Check-in successful! (${n} night${n !== 1 ? 's' : ''})`);
@@ -867,6 +871,7 @@ const Customers: React.FC = () => {
                     change: ch, payment_method: paymentMethod,
                     processed_by: 'Admin',
                     processed_at: dayjs().format('YYYY-MM-DD HH:mm:ss'),
+                    checkin_notes: snap.checkin_notes ?? '',
                 });
                 await fetchAllData();
                 setActiveTab('history');
@@ -1239,6 +1244,15 @@ const Customers: React.FC = () => {
                   {r.checked_in_by.first_name} {r.checked_in_by.last_name}
               </span>
           ) : <span style={{ color: 'var(--text-tertiary)' }}>–</span> },
+        { title: 'Vehicle Note', key: 'note', width: 180,
+          render: (_: any, r: ParkingTransaction) => r.checkin_notes ? (
+              <Tooltip title={r.checkin_notes} color="black">
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', maxWidth: 160,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      📝 {r.checkin_notes}
+                  </div>
+              </Tooltip>
+          ) : <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span> },
         { title: 'Action', key: 'act', width: 220,
           render: (_: any, r: ParkingTransaction) => (
               <Space size="small">
@@ -1321,6 +1335,15 @@ const Customers: React.FC = () => {
                   {r.checked_in_by.first_name} {r.checked_in_by.last_name}
               </span>
           ) : <span style={{ color: 'var(--text-tertiary)' }}>–</span> },
+        { title: 'Vehicle Note', key: 'note', width: 180,
+          render: (_: any, r: ParkingTransaction) => r.checkin_notes ? (
+              <Tooltip title={r.checkin_notes} color="black">
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', maxWidth: 160,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      📝 {r.checkin_notes}
+                  </div>
+              </Tooltip>
+          ) : <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span> },
         { title: 'Checked Out By', key: 'cob', width: 130,
           render: (_: any, r: ParkingTransaction) => r.checked_out_by ? (
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -2219,6 +2242,17 @@ const Customers: React.FC = () => {
                             </Form.Item>
                         </Col>
                     </Row>
+
+                    <Divider orientation="left">Vehicle Condition</Divider>
+                    <Form.Item
+                        name="checkin_notes"
+                        label="Check-in Note (existing damage, scratches, dents, etc.)"
+                        extra="Recorded as evidence of the vehicle's condition on arrival."
+                    >
+                        <Input.TextArea rows={3} maxLength={1000} showCount
+                            placeholder="e.g., Scratch on front-left door, cracked rear bumper, no visible damage…" />
+                    </Form.Item>
+
                     <div style={{ textAlign: 'right', marginTop: 16 }}>
                         <Button onClick={() => { setCheckinModal(false); resetCheckinForm(); }}
                             style={{ marginRight: 8 }}>Cancel</Button>
@@ -2251,6 +2285,9 @@ const Customers: React.FC = () => {
                                 {fmtDate(checkoutModal.check_in_date)} {fmtTime(checkoutModal.check_in_time)}
                             </Descriptions.Item>
                         </Descriptions>
+                        <Alert type="info" showIcon style={{ marginBottom: 16 }}
+                            message="Vehicle condition at check-in"
+                            description={checkoutModal.checkin_notes || 'No note recorded.'} />
                         <div style={{ background: 'var(--bg-surface-hover)', borderRadius: 8, padding: 12, marginBottom: 16 }}>
                             <Row gutter={8} style={{ marginBottom: 6 }}>
                                 <Col span={12} style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Actual Nights</Col>
@@ -2362,6 +2399,9 @@ const Customers: React.FC = () => {
                         <ReceiptRow label="Amount Paid" value={fmtPHP(receiptModal.amount_paid)} />
                         <ReceiptRow label="Change" value={fmtPHP(receiptModal.change)} />
                         <ReceiptRow label="Payment" value={receiptModal.payment_method.toUpperCase()} />
+                        {receiptModal.checkin_notes && (
+                            <ReceiptRow label="Vehicle Note" value={receiptModal.checkin_notes} />
+                        )}
                         <Divider style={{ margin: '8px 0' }} />
                         <ReceiptRow label="Processed By" value={receiptModal.processed_by} />
                         <ReceiptRow label="Processed At" value={receiptModal.processed_at} />
