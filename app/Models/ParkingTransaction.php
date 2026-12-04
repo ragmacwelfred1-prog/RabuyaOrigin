@@ -11,6 +11,7 @@ class ParkingTransaction extends Model
         'booking_id',
         'check_out_date',
         'checked_in_by',
+        'checkin_notes',
     ];
 
     protected $casts = [

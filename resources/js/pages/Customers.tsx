@@ -14,6 +14,7 @@ import {
     CloseCircleOutlined, ExclamationCircleOutlined, WarningOutlined,
     DollarOutlined, DeleteOutlined, DownloadOutlined, EditOutlined,
     CameraOutlined, FileImageOutlined, CalendarOutlined, EyeOutlined,
+    FileTextOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -167,6 +168,21 @@ interface NotificationItem {
     targetTab: string;
     targetId?: number;
     urgency: 'high' | 'medium' | 'low';
+}
+
+/* One saved vehicle-condition note (from a check-in) */
+interface VehicleNote {
+    note: string;
+    date: string;
+    slot?: string;
+    plate?: string;
+    source: 'active' | 'history';
+}
+
+/* Content shown in the "Vehicle Note" modal */
+interface NoteModalData {
+    title: string;
+    entries: { note: string; meta: string; tag?: string }[];
 }
 
 /* ─── LICENSE CONSTANTS ────────────────────────────────────────────────── */
@@ -333,6 +349,9 @@ const Customers: React.FC = () => {
         url: string; name?: string; customerName?: string;
     } | null>(null);
 
+    // Vehicle note viewer (Active, History, All Customers)
+    const [noteModal, setNoteModal] = useState<NoteModalData | null>(null);
+
     const isAdmin = localStorage.getItem('user_type') === 'admin';
     const mountedRef = useRef(true);
 
@@ -408,6 +427,29 @@ const Customers: React.FC = () => {
         latestMap.forEach((v, k) => map.set(k, v.type));
         return map;
     }, [pendingBookings, approvedBookings, transactions, history]);
+
+    // All vehicle-condition notes per customer, newest first
+    const customerNotesMap = useMemo(() => {
+        const map = new Map<number, VehicleNote[]>();
+        const push = (t: ParkingTransaction, source: 'active' | 'history') => {
+            const cid = t.customer_id ?? t.customer?.id;
+            const note = t.checkin_notes?.trim();
+            if (!cid || !note) return;
+            const list = map.get(cid) ?? [];
+            list.push({
+                note,
+                date: `${t.check_in_date} ${t.check_in_time ?? ''}`.trim(),
+                slot: t.parking_slot?.slot_number,
+                plate: t.customer?.plate_number,
+                source,
+            });
+            map.set(cid, list);
+        };
+        transactions.forEach((t) => push(t, 'active'));
+        history.forEach((t) => push(t, 'history'));
+        map.forEach((list) => list.sort((a, b) => b.date.localeCompare(a.date)));
+        return map;
+    }, [transactions, history]);
 
     /* ─── SEARCH FILTERS ───────────────────────────────────────────────── */
     const filteredPendingBookings = useMemo(() => {
@@ -606,6 +648,30 @@ const Customers: React.FC = () => {
     const openPhotoViewer = (url: string, name?: string, customerName?: string) => {
         setPhotoViewerData({ url, name, customerName });
         setPhotoViewerOpen(true);
+    };
+
+    /* ─── VEHICLE NOTES ────────────────────────────────────────────────── */
+    // Opens the note of a single transaction (Active / History tabs)
+    const openNote = (r: ParkingTransaction) =>
+        setNoteModal({
+            title: getFullName(r.customer),
+            entries: [{
+                note: r.checkin_notes ?? '',
+                meta: `Slot ${r.parking_slot?.slot_number ?? '–'} • ${r.customer?.plate_number ?? '–'} • ${fmtDate(r.check_in_date)}`,
+            }],
+        });
+
+    // Opens every saved note of a customer (All Customers tab)
+    const openCustomerNotes = (c: Customer) => {
+        const notes = customerNotesMap.get(c.id) ?? [];
+        setNoteModal({
+            title: getFullNameFull(c),
+            entries: notes.map((n) => ({
+                note: n.note,
+                meta: `Slot ${n.slot ?? '–'} • ${n.plate ?? '–'} • ${fmtDate(n.date)}`,
+                tag: n.source === 'active' ? 'Currently parked' : 'Past stay',
+            })),
+        });
     };
 
     const handleEditCustomer = (customer: Customer) => {
@@ -996,13 +1062,14 @@ const Customers: React.FC = () => {
             'Amount Paid': tx.amount_paid ?? 0,
             Change: tx.change_amount ?? 0,
             Payment: (tx.payment_method ?? 'cash').toUpperCase(),
+            'Vehicle Note': tx.checkin_notes ?? '',
             Status: tx.status ?? 'paid',
         }));
         const headers = Object.keys(rows[0]);
         const csv = [headers.join(','), ...rows.map((r) =>
             headers.map((h) => {
                 const v = String((r as any)[h] ?? '');
-                return v.includes(',') || v.includes('"') ? `"${v.replace(/"/g, '""')}"` : v;
+                return v.includes(',') || v.includes('"') || v.includes('\n') ? `"${v.replace(/"/g, '""')}"` : v;
             }).join(','))].join('\n');
         const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -1040,6 +1107,19 @@ const Customers: React.FC = () => {
             <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{r.customer?.plate_number}</div>
         </div>
     );
+    // Clickable vehicle note (Active + History): click opens the full note
+    const colNoteTx = (_: any, r: ParkingTransaction) =>
+        r.checkin_notes ? (
+            <Tooltip title="Click to view full note" color="black">
+                <Button type="link" size="small" onClick={() => openNote(r)}
+                    style={{ padding: 0, height: 'auto', maxWidth: 160, textAlign: 'left' }}>
+                    <span style={{ display: 'inline-block', maxWidth: 140, overflow: 'hidden',
+                        textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}>
+                        📝 {r.checkin_notes}
+                    </span>
+                </Button>
+            </Tooltip>
+        ) : <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span>;
 
     /* ─── PENDING / APPROVED COLUMNS ───────────────────────────────────── */
     const pendingCols: ColumnsType<Booking> = [
@@ -1244,18 +1324,14 @@ const Customers: React.FC = () => {
                   {r.checked_in_by.first_name} {r.checked_in_by.last_name}
               </span>
           ) : <span style={{ color: 'var(--text-tertiary)' }}>–</span> },
-        { title: 'Vehicle Note', key: 'note', width: 180,
-          render: (_: any, r: ParkingTransaction) => r.checkin_notes ? (
-              <Tooltip title={r.checkin_notes} color="black">
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', maxWidth: 160,
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      📝 {r.checkin_notes}
-                  </div>
-              </Tooltip>
-          ) : <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span> },
-        { title: 'Action', key: 'act', width: 220,
+        { title: 'Vehicle Note', key: 'note', width: 180, render: colNoteTx },
+        { title: 'Action', key: 'act', width: 300,
           render: (_: any, r: ParkingTransaction) => (
               <Space size="small">
+                  {r.checkin_notes && (
+                      <Button size="small" icon={<FileTextOutlined />}
+                          onClick={() => openNote(r)} style={{ borderRadius: 6 }}>Note</Button>
+                  )}
                   <Button size="small" icon={<ClockCircleOutlined />}
                       onClick={() => openExtend(r)} style={{ borderRadius: 6 }}>Extend</Button>
                   <Tooltip title={isAdmin ? 'Process checkout' : 'Admin only'} color={'black'}>
@@ -1264,7 +1340,7 @@ const Customers: React.FC = () => {
                           Check Out
                       </Button>
                   </Tooltip>
-              </Space>      
+              </Space>
           ) },
     ];
 
@@ -1335,15 +1411,7 @@ const Customers: React.FC = () => {
                   {r.checked_in_by.first_name} {r.checked_in_by.last_name}
               </span>
           ) : <span style={{ color: 'var(--text-tertiary)' }}>–</span> },
-        { title: 'Vehicle Note', key: 'note', width: 180,
-          render: (_: any, r: ParkingTransaction) => r.checkin_notes ? (
-              <Tooltip title={r.checkin_notes} color="black">
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', maxWidth: 160,
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      📝 {r.checkin_notes}
-                  </div>
-              </Tooltip>
-          ) : <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span> },
+        { title: 'Vehicle Note', key: 'note', width: 180, render: colNoteTx },
         { title: 'Checked Out By', key: 'cob', width: 130,
           render: (_: any, r: ParkingTransaction) => r.checked_out_by ? (
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -1449,6 +1517,31 @@ const Customers: React.FC = () => {
                           <span style={{ fontSize: 10, color: 'var(--text-tertiary)', fontStyle: 'italic' }}>
                               +{r.vehicles.length - 2} more vehicle{r.vehicles.length - 2 > 1 ? 's' : ''}
                           </span>
+                      )}
+                  </div>
+              );
+          } },
+        { title: 'Vehicle Notes', key: 'vnotes', width: 200,
+          render: (_: any, r: Customer) => {
+              const notes = customerNotesMap.get(r.id) ?? [];
+              if (!notes.length)
+                  return <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>No note</span>;
+              const latest = notes[0];
+              return (
+                  <div>
+                      <Tooltip title="Click to view all notes" color="black">
+                          <Button type="link" size="small" onClick={() => openCustomerNotes(r)}
+                              style={{ padding: 0, height: 'auto', maxWidth: 180, textAlign: 'left' }}>
+                              <span style={{ display: 'inline-block', maxWidth: 170, overflow: 'hidden',
+                                  textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}>
+                                  📝 {latest.note}
+                              </span>
+                          </Button>
+                      </Tooltip>
+                      {notes.length > 1 && (
+                          <div style={{ fontSize: 10, color: 'var(--text-tertiary)', fontStyle: 'italic' }}>
+                              +{notes.length - 1} more note{notes.length - 1 > 1 ? 's' : ''}
+                          </div>
                       )}
                   </div>
               );
@@ -1635,6 +1728,7 @@ const Customers: React.FC = () => {
         height: 120, display: 'flex', flexDirection: 'column', justifyContent: 'center',
     };
     const viewCustomerVehicles = viewCustomer?.vehicles ?? [];
+    const viewCustomerNotes = viewCustomer ? (customerNotesMap.get(viewCustomer.id) ?? []) : [];
 
     /* ════════════════════════════════════════════════════════════════════
        RENDER
@@ -1812,6 +1906,49 @@ const Customers: React.FC = () => {
                 <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} size="small"
                     tabBarStyle={{ overflowX: 'auto', whiteSpace: 'nowrap', borderBottom: '1px solid var(--border-color)' }} />
             </Card>
+
+            {/* ─── VEHICLE NOTE MODAL ─────────────────────────────────────── */}
+            <Modal
+                title={
+                    <Space>
+                        <FileTextOutlined style={{ color: '#F59E0B' }} />
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                            Vehicle Note{noteModal?.title ? ` – ${noteModal.title}` : ''}
+                        </span>
+                    </Space>
+                }
+                open={!!noteModal} onCancel={() => setNoteModal(null)}
+                footer={[<Button key="close" type="primary" onClick={() => setNoteModal(null)}>Close</Button>]}
+                width={560} centered destroyOnClose
+            >
+                {noteModal && (
+                    noteModal.entries.length === 0 ? (
+                        <Empty description="No vehicle notes recorded" />
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12,
+                            maxHeight: '60vh', overflowY: 'auto' }}>
+                            {noteModal.entries.map((e, i) => (
+                                <div key={i} style={{ padding: 12, borderRadius: 8,
+                                    background: 'var(--bg-surface-hover)',
+                                    border: '1px solid var(--border-color)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between',
+                                        alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{e.meta}</span>
+                                        {e.tag && (
+                                            <Tag color={e.tag === 'Currently parked' ? 'processing' : 'default'}
+                                                style={{ margin: 0, fontSize: 10 }}>{e.tag}</Tag>
+                                        )}
+                                    </div>
+                                    <div style={{ fontSize: 13, color: 'var(--text-primary)',
+                                        whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                        {e.note}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )
+                )}
+            </Modal>
 
             {/* ─── LICENSE PHOTO VIEWER MODAL ─────────────────────────────── */}
             <Modal
@@ -2099,6 +2236,35 @@ const Customers: React.FC = () => {
                                         </List.Item>
                                     )}
                                 />
+                            )}
+                        </TabPane>
+                        <TabPane tab={`Vehicle Notes (${viewCustomerNotes.length})`} key="notes">
+                            {viewCustomerNotes.length === 0 ? (
+                                <Alert type="info" showIcon message="No vehicle notes recorded" />
+                            ) : (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 12,
+                                    maxHeight: '50vh', overflowY: 'auto' }}>
+                                    {viewCustomerNotes.map((n, i) => (
+                                        <div key={i} style={{ padding: 12, borderRadius: 8,
+                                            background: 'var(--bg-surface-hover)',
+                                            border: '1px solid var(--border-color)' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between',
+                                                alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                                                <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                                    Slot {n.slot ?? '–'} • {n.plate ?? '–'} • {fmtDate(n.date)}
+                                                </span>
+                                                <Tag color={n.source === 'active' ? 'processing' : 'default'}
+                                                    style={{ margin: 0, fontSize: 10 }}>
+                                                    {n.source === 'active' ? 'Currently parked' : 'Past stay'}
+                                                </Tag>
+                                            </div>
+                                            <div style={{ fontSize: 13, color: 'var(--text-primary)',
+                                                whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                                {n.note}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
                             )}
                         </TabPane>
                     </Tabs>
