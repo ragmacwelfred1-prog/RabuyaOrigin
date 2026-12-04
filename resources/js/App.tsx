@@ -1,4 +1,4 @@
-// resources/js/App.tsx
+// resources/js/App.tsx sds
 import React, { useEffect, useState } from 'react';
 import {
     Routes,
