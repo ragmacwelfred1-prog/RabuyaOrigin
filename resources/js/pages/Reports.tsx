@@ -125,6 +125,10 @@ interface ReportData {
         fuel_revenue?: number;
         fuel_cost?: number;
         fuel_profit?: number;
+        fuel_expenses?: number;
+        fuel_net_profit?: number;
+        total_expenses?: number;
+        total_net_profit?: number;
         total_liters_sold?: number;
         total_parking_nights?: number;
         parking_transactions?: number;
@@ -415,6 +419,10 @@ const Reports: React.FC = () => {
             csv += `"Fuel Revenue",${(summary.fuel_revenue || 0).toFixed(2)}\n`;
             csv += `"Fuel Cost",${(summary.fuel_cost || 0).toFixed(2)}\n`;
             csv += `"Fuel Profit",${(summary.fuel_profit || 0).toFixed(2)}\n`;
+            if (summary.fuel_expenses !== undefined) {
+                csv += `"Fuel Expenses",${(summary.fuel_expenses || 0).toFixed(2)}\n`;
+                csv += `"Fuel Net Profit",${(summary.fuel_net_profit || 0).toFixed(2)}\n`;
+            }
             csv += `"Fuel Transactions",${summary.fuel_transactions || 0}\n`;
             csv += `"Total Liters Sold",${(summary.total_liters_sold || 0).toFixed(2)}\n`;
             csv += `"Avg. Liters per Sale",${analysis.avgLiters.toFixed(2)}\n`;
@@ -1269,7 +1277,7 @@ const Reports: React.FC = () => {
                                     <div className="report-kpi-sub">Purchased</div>
                                 </div>
                                 <div className="report-kpi">
-                                    <div className="report-kpi-label">Fuel Profit</div>
+                                    <div className="report-kpi-label">Fuel Gross Profit</div>
                                     <div className="report-kpi-value primary">
                                         {fmtPHP(s.fuel_profit ?? 0)}
                                     </div>
@@ -1279,6 +1287,24 @@ const Reports: React.FC = () => {
                                             : 'Margin n/a'}
                                     </div>
                                 </div>
+                                {s.fuel_expenses !== undefined && (
+                                    <>
+                                        <div className="report-kpi">
+                                            <div className="report-kpi-label">Fuel Expenses</div>
+                                            <div className="report-kpi-value danger">
+                                                {fmtPHP(s.fuel_expenses)}
+                                            </div>
+                                            <div className="report-kpi-sub">Operating costs</div>
+                                        </div>
+                                        <div className="report-kpi">
+                                            <div className="report-kpi-label">Fuel Net Profit</div>
+                                            <div className="report-kpi-value primary">
+                                                {fmtPHP(s.fuel_net_profit ?? 0)}
+                                            </div>
+                                            <div className="report-kpi-sub">Gross − Expenses</div>
+                                        </div>
+                                    </>
+                                )}
                                 {analysis.peakHour !== null && (
                                     <div className="report-kpi">
                                         <div className="report-kpi-label">Peak Hour</div>

@@ -36,7 +36,9 @@ import {
     CheckOutlined,
     EyeOutlined,
     ReloadOutlined,
+    WalletOutlined,
 } from '@ant-design/icons';
+import FuelExpenses from '../components/FuelExpenses';
 import api from '../services/api';
 import dayjs, { Dayjs } from 'dayjs';
 import {
@@ -1426,6 +1428,15 @@ const FuelProducts: React.FC = () => {
                     />
                 </>
             ),
+        },
+        {
+            key: 'expenses',
+            label: (
+                <span style={{ color: 'var(--text-secondary)' }}>
+                    <WalletOutlined /> Expenses &amp; Net Profit
+                </span>
+            ),
+            children: <FuelExpenses />,
         },
     ];
 

@@ -9,6 +9,7 @@ use App\Models\GasolinePayment;
 use App\Models\Booking;
 use App\Models\FuelProduct;
 use App\Models\FuelInventory;
+use App\Models\FuelExpense;
 use App\Models\FuelSale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -90,7 +91,6 @@ class DashboardController extends Controller
     }
     public function getFuelProfitSummary()
     {
-        // Get all fuel inventory
         $inventory = FuelInventory::with('fuelProduct')->get();
 
         $totalCost = 0;
@@ -110,12 +110,19 @@ class DashboardController extends Controller
             $totalProfit += ($revenue - $cost);
         }
 
+        // Operating expenses (gasoline only)
+        $totalExpenses = (float) FuelExpense::sum('amount');
+        $netProfit     = $totalProfit - $totalExpenses;
+
         return response()->json([
-            'success' => true,
-            'total_cost' => round($totalCost, 2),
-            'total_revenue' => round($totalRevenue, 2),
-            'total_profit' => round($totalProfit, 2),
-            'profit_margin' => $totalCost > 0 ? round(($totalProfit / $totalCost) * 100, 1) : 0,
+            'success'        => true,
+            'total_cost'     => round($totalCost, 2),
+            'total_revenue'  => round($totalRevenue, 2),
+            'total_profit'   => round($totalProfit, 2),          // gross profit
+            'profit_margin'  => $totalCost > 0 ? round(($totalProfit / $totalCost) * 100, 1) : 0,
+            'total_expenses' => round($totalExpenses, 2),
+            'net_profit'     => round($netProfit, 2),
+            'net_margin'     => $totalRevenue > 0 ? round(($netProfit / $totalRevenue) * 100, 1) : 0,
         ]);
     }
 }

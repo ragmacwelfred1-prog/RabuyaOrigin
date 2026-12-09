@@ -21,6 +21,7 @@ use App\Http\Controllers\API\ParkingRemittanceController;
 use App\Http\Controllers\API\DownpaymentController;
 use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\ChatController;
+use App\Http\Controllers\API\FuelExpenseController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Broadcast;
 
@@ -244,6 +245,19 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/customers/{id}/license', [AdminBookingController::class, 'deleteLicensePhoto']);
         Route::get('/customers/stats', [AdminBookingController::class, 'getCustomerStats']);
         Route::get('/customers/export', [AdminBookingController::class, 'exportCustomers']);
+
+        // ─── FUEL EXPENSES (net profit) ─────────────────────────────────
+        Route::get('/fuel-expense-categories', [FuelExpenseController::class, 'categories']);
+        Route::post('/fuel-expense-categories', [FuelExpenseController::class, 'storeCategory']);
+        Route::put('/fuel-expense-categories/{id}', [FuelExpenseController::class, 'updateCategory']);
+        Route::delete('/fuel-expense-categories/{id}', [FuelExpenseController::class, 'destroyCategory']);
+
+        // Keep summary before the dynamic {id} route.
+        Route::get('/fuel-expenses/summary', [FuelExpenseController::class, 'summary']);
+        Route::get('/fuel-expenses', [FuelExpenseController::class, 'index']);
+        Route::post('/fuel-expenses', [FuelExpenseController::class, 'store']);
+        Route::put('/fuel-expenses/{id}', [FuelExpenseController::class, 'update']);
+        Route::delete('/fuel-expenses/{id}', [FuelExpenseController::class, 'destroy']);
 
         Route::get('/promos', [PromoController::class, 'index']);
         Route::post('/promos', [PromoController::class, 'store']);
